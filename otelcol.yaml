@@ -9,6 +9,16 @@ receivers:
   fluent_forward:
     endpoint: 0.0.0.0:24224
 
+  host_metrics:
+    collection_interval: 15s
+    root_path: /hostfs
+    scrapers:
+      cpu:
+      memory:
+      load:
+      disk:
+      network:
+
 exporters:
   otlp_grpc/jaeger:
     endpoint: jaeger:4317
@@ -26,6 +36,9 @@ exporters:
       batch:
         flush_timeout: 1s
 
+  otlp_http/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp
+
 service:
   pipelines:
     traces:
@@ -35,3 +48,7 @@ service:
     logs:
       receivers: [fluent_forward]
       exporters: [otlp_grpc/data_prepper]
+
+    metrics:
+      receivers: [host_metrics]
+      exporters: [otlp_http/prometheus]

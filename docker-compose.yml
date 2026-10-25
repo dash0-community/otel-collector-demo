@@ -53,6 +53,8 @@ services:
       - 127.0.0.1:24224:24224
     volumes:
       - ./otelcol.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - /proc:/hostfs/proc:ro
+      - /sys:/hostfs/sys:ro
     depends_on:
       jaeger:
         condition: service_healthy
