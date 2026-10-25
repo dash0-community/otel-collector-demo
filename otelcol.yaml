@@ -6,9 +6,20 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318
 
+  fluent_forward:
+    endpoint: 0.0.0.0:24224
+
 exporters:
   otlp_grpc/jaeger:
     endpoint: jaeger:4317
+    tls:
+      insecure: true
+    sending_queue:
+      batch:
+        flush_timeout: 1s
+
+  otlp_grpc/data_prepper:
+    endpoint: data-prepper:21893
     tls:
       insecure: true
     sending_queue:
@@ -20,3 +31,7 @@ service:
     traces:
       receivers: [otlp]
       exporters: [otlp_grpc/jaeger]
+
+    logs:
+      receivers: [fluent_forward]
+      exporters: [otlp_grpc/data_prepper]
