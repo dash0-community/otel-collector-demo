@@ -1,0 +1,148 @@
+name: otel-collector-demo
+
+services:
+  app:
+    build: ./app
+    environment:
+      OTEL_SERVICE_NAME: shop
+      OTEL_TRACES_EXPORTER: otlp
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otelcol:4317
+    depends_on:
+      - otelcol
+
+  caddy:
+    image: caddy:2.11.7-alpine
+    ports:
+      - 8080:80
+    environment:
+      OTEL_SERVICE_NAME: caddy
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otelcol:4318
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - app
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://localhost/healthz]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+
+  loadgen:
+    image: curlimages/curl:8.16.0
+    entrypoint: [/bin/sh, /loadgen.sh]
+    volumes:
+      - ./loadgen.sh:/loadgen.sh:ro
+    depends_on:
+      - caddy
+
+  otelcol:
+    image: otel/opentelemetry-collector-contrib:0.164.0
+    volumes:
+      - ./otelcol.yaml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      jaeger:
+        condition: service_healthy
+      data-prepper:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+
+  jaeger:
+    image: jaegertracing/jaeger:2.22.0
+    ports:
+      - 16686:16686
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://localhost:13133/status]
+      interval: 5s
+      timeout: 2s
+      retries: 30
+
+  opensearch:
+    image: opensearchproject/opensearch:3.6.0
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    ports:
+      - 9200:9200
+    healthcheck:
+      test: [CMD-SHELL, curl -fsS http://localhost:9200/_cluster/health || exit 1]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  data-prepper:
+    image: opensearchproject/data-prepper:2.16.0
+    volumes:
+      - ./data-prepper/pipelines.yaml:/usr/share/data-prepper/pipelines/pipelines.yaml:ro
+      - ./data-prepper/data-prepper-config.yaml:/usr/share/data-prepper/config/data-prepper-config.yaml:ro
+    healthcheck:
+      # The OTLP source's port opens once the pipeline is ready.
+      test: [CMD, bash, -c, "</dev/tcp/localhost/21893"]
+      interval: 5s
+      timeout: 2s
+      retries: 60
+    depends_on:
+      opensearch:
+        condition: service_healthy
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:3.6.0
+    environment:
+      OPENSEARCH_HOSTS: '["http://opensearch:9200"]'
+      DISABLE_SECURITY_DASHBOARDS_PLUGIN: "true"
+    ports:
+      - 5601:5601
+    depends_on:
+      opensearch:
+        condition: service_healthy
+
+  # Imports the index pattern, saved search and dashboard for the logs, and
+  # gives Discover the same columns as the dashboard's log table.
+  opensearch-dashboards-setup:
+    image: curlimages/curl:8.16.0
+    volumes:
+      - ./opensearch-dashboards/saved-objects.ndjson:/saved-objects.ndjson:ro
+    entrypoint: [/bin/sh, -c]
+    command:
+      - |
+        until curl -fs -o /dev/null http://opensearch-dashboards:5601/api/status; do sleep 2; done
+        curl -fsS -H 'osd-xsrf: true' -F file=@/saved-objects.ndjson \
+          'http://opensearch-dashboards:5601/api/saved_objects/_import?overwrite=true'
+        echo
+        curl -fsS -H 'osd-xsrf: true' -H 'Content-Type: application/json' \
+          -d '{"changes":{"defaultIndex":"caddy-logs","defaultColumns":["severityText","body","traceId"]}}' \
+          http://opensearch-dashboards:5601/api/opensearch-dashboards/settings
+        echo
+    depends_on:
+      - opensearch-dashboards
+
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-otlp-receiver
+    ports:
+      - 9090:9090
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://localhost:9090/-/ready]
+      interval: 5s
+      timeout: 2s
+      retries: 30
+
+  perses:
+    image: persesdev/perses:v0.55.0
+    command: [--config=/etc/perses/config/config.yaml]
+    ports:
+      - 8090:8080
+    volumes:
+      - ./perses/config.yaml:/etc/perses/config/config.yaml:ro
+      - ./perses/resources:/etc/perses/provisioning:ro
+    depends_on:
+      - prometheus

@@ -1,0 +1,3 @@
+# The Collector's configuration. It has no pipelines yet, so the Collector
+# exits at startup. The guide builds it up one step at a time:
+# https://www.dash0.com/guides/opentelemetry-collector

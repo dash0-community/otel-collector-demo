@@ -1,0 +1,9 @@
+database:
+  file:
+    folder: /perses
+    extension: json
+
+provisioning:
+  interval: 30s
+  folders:
+    - /etc/perses/provisioning

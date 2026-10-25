@@ -1,0 +1,6 @@
+kind: Project
+metadata:
+  name: collector-demo
+spec:
+  display:
+    name: Collector demo
