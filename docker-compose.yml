@@ -51,6 +51,9 @@ services:
       # The Docker daemon, not a container, connects to the Fluentd
       # logging driver's address, so the port must be reachable from the host.
       - 127.0.0.1:24224:24224
+    environment:
+      DASH0_ENDPOINT: ${DASH0_ENDPOINT}
+      DASH0_AUTH_TOKEN: ${DASH0_AUTH_TOKEN}
     volumes:
       - ./otelcol.yaml:/etc/otelcol-contrib/config.yaml:ro
       - /proc:/hostfs/proc:ro

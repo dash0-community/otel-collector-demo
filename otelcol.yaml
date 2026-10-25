@@ -157,18 +157,26 @@ exporters:
   otlp_http/prometheus:
     endpoint: http://prometheus:9090/api/v1/otlp
 
+  otlp_grpc/dash0:
+    endpoint: ${env:DASH0_ENDPOINT}
+    headers:
+      Authorization: Bearer ${env:DASH0_AUTH_TOKEN}
+    sending_queue:
+      batch:
+        flush_timeout: 1s
+
 service:
   pipelines:
     traces:
       receivers: [otlp]
       processors: [filter/traces, transform/traces]
-      exporters: [otlp_grpc/jaeger]
+      exporters: [otlp_grpc/jaeger, otlp_grpc/dash0]
 
     logs:
       receivers: [fluent_forward]
       processors: [filter/logs, transform/logs]
-      exporters: [otlp_grpc/data_prepper]
+      exporters: [otlp_grpc/data_prepper, otlp_grpc/dash0]
 
     metrics:
       receivers: [host_metrics]
-      exporters: [otlp_http/prometheus]
+      exporters: [otlp_http/prometheus, otlp_grpc/dash0]
