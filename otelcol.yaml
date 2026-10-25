@@ -31,6 +31,75 @@ processors:
     log_conditions:
       - IsMatch(log.body, "\"uri\"\\s*:\\s*\"/healthz\"")
 
+  transform/logs:
+    error_mode: ignore
+    log_statements:
+      - conditions:
+          - log.attributes["fluent.tag"] == "caddy.access"
+        statements:
+          # Identify the source container.
+          - set(resource.attributes["service.name"], "caddy")
+          - set(resource.attributes["container.id"],
+            log.attributes["container_id"])
+          - set(resource.attributes["container.name"],
+            log.attributes["container_name"])
+          - replace_pattern(resource.attributes["container.name"], "^/", "")
+          - set(log.attributes["log.iostream"], log.attributes["source"])
+
+          # Parse Caddy's JSON and populate the log record fields.
+          - merge_maps(log.cache, ParseJSON(log.body), "upsert") where
+            IsMatch(log.body, "^\\{")
+          - set(log.observed_time, Now())
+          - set(log.time_unix_nano, Int(log.cache["ts"] * 1000000000.0)) where
+            log.cache["ts"] != nil
+          - set(log.severity_text, ToUpperCase(log.cache["level"])) where
+            log.cache["level"] != nil
+          - set(log.severity_number, SEVERITY_NUMBER_DEBUG) where
+            log.cache["level"] == "debug"
+          - set(log.severity_number, SEVERITY_NUMBER_INFO) where
+            log.cache["level"] == "info"
+          - set(log.severity_number, SEVERITY_NUMBER_WARN) where
+            log.cache["level"] == "warn"
+          - set(log.severity_number, SEVERITY_NUMBER_ERROR) where
+            log.cache["level"] == "error"
+          - set(log.trace_id.string, log.cache["traceID"]) where
+            log.cache["traceID"] != nil and log.cache["traceID"] != ""
+          - set(log.span_id.string, log.cache["spanID"]) where
+            log.cache["spanID"] != nil and log.cache["spanID"] != ""
+          - set(log.attributes["log.record.original"], log.body)
+          - set(log.body, log.cache["msg"]) where log.cache["msg"] != nil and
+            log.cache["request"] == nil
+
+          # Extract HTTP attributes from access logs.
+          - set(log.attributes["http.request.method"],
+            log.cache["request"]["method"]) where log.cache["request"] != nil
+          - set(log.attributes["url.path"], log.cache["request"]["uri"]) where
+            log.cache["request"] != nil
+          - replace_pattern(log.attributes["url.path"], "\\?.*$", "")
+          - set(log.attributes["network.protocol.version"],
+            log.cache["request"]["proto"]) where log.cache["request"] != nil
+          - replace_pattern(log.attributes["network.protocol.version"],
+            "^HTTP/", "")
+          - set(log.attributes["client.address"],
+            log.cache["request"]["client_ip"]) where log.cache["request"] != nil
+          - set(log.attributes["user_agent.original"],
+            log.cache["request"]["headers"]["User-Agent"][0]) where
+            log.cache["request"]["headers"]["User-Agent"] != nil
+          - set(log.attributes["http.response.status_code"],
+            Int(log.cache["status"])) where log.cache["status"] != nil
+          - set(log.attributes["http.response.body.size"],
+            Int(log.cache["size"])) where log.cache["size"] != nil
+          - set(log.attributes["caddy.request.duration_seconds"],
+            log.cache["duration"]) where log.cache["duration"] != nil
+          - set(log.body, Format("%s %s %d",
+            [log.attributes["http.request.method"], log.attributes["url.path"],
+            log.attributes["http.response.status_code"]])) where
+            log.cache["request"] != nil
+
+          # Remove Docker's original attributes.
+          - delete_matching_keys(log.attributes,
+            "^(container_id|container_name|source|fluent\\.tag)$")
+
 exporters:
   otlp_grpc/jaeger:
     endpoint: jaeger:4317
@@ -60,7 +129,7 @@ service:
 
     logs:
       receivers: [fluent_forward]
-      processors: [filter/logs]
+      processors: [filter/logs, transform/logs]
       exporters: [otlp_grpc/data_prepper]
 
     metrics:
