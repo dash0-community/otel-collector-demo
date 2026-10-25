@@ -19,6 +19,18 @@ receivers:
       disk:
       network:
 
+processors:
+  filter/traces:
+    error_mode: ignore
+    trace_conditions:
+      - span.attributes["http.route"] == "/healthz"
+      - span.attributes["url.path"] == "/healthz"
+
+  filter/logs:
+    error_mode: ignore
+    log_conditions:
+      - IsMatch(log.body, "\"uri\"\\s*:\\s*\"/healthz\"")
+
 exporters:
   otlp_grpc/jaeger:
     endpoint: jaeger:4317
@@ -43,10 +55,12 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
+      processors: [filter/traces]
       exporters: [otlp_grpc/jaeger]
 
     logs:
       receivers: [fluent_forward]
+      processors: [filter/logs]
       exporters: [otlp_grpc/data_prepper]
 
     metrics:
